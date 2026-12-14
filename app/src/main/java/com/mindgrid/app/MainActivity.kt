@@ -3,6 +3,9 @@ package com.mindgrid.app
 import android.content.Context
 import android.os.Bundle
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import java.text.DateFormat
 import java.util.Date
 import java.time.LocalDate
@@ -59,7 +62,7 @@ private val Muted = Color(0xFF929BB4)
 private val White = Color(0xFFF5F6FC)
 private val Pink = Color(0xFFFF8AB7)
 
-data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false, val isTask: Boolean = false, val completed: Boolean = false, val dueDate: String = "")
+data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false, val isTask: Boolean = false, val completed: Boolean = false, val dueDate: String = "", val attachmentUri: String = "", val attachmentName: String = "")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +80,35 @@ fun MindgridApp(context: Context) {
     var deleteTarget by remember { mutableStateOf<Idea?>(null) }
     var focusTarget by remember { mutableStateOf<Idea?>(null) }
     fun persist() = saveIdeas(context, ideas)
+    var attachmentTarget by remember { mutableStateOf<Idea?>(null) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = attachmentTarget
+        if (uri != null && target != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val index = ideas.indexOfFirst { it.id == target.id }
+            if (index >= 0) {
+                val name = runCatching { context.contentResolver.query(uri, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else "Attachment" } }.getOrNull() ?: "Attachment"
+                ideas[index] = ideas[index].copy(attachmentUri = uri.toString(), attachmentName = name)
+                persist()
+            }
+        }
+        attachmentTarget = null
+    }
+    val backupExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(JSONArray().also { array -> ideas.forEach { idea -> array.put(idea.toJson()) } }.toString(2).toByteArray()) }
+        }
+    }
+    val backupImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Could not read backup")
+            val array = JSONArray(raw)
+            val restored = (0 until array.length()).map { array.getJSONObject(it).toIdea() }
+            ideas.clear()
+            ideas.addAll(restored)
+            persist()
+        }
+    }
     fun toggleFavorite(idea: Idea) {
         val index = ideas.indexOfFirst { it.id == idea.id }
         if (index >= 0) { ideas[index] = ideas[index].copy(favorite = !ideas[index].favorite); persist() }
@@ -116,6 +148,7 @@ fun MindgridApp(context: Context) {
                  "Tasks" -> TasksScreen(Modifier.padding(padding), ideas.filter { it.isTask }, { toggleTask(it) }, { focusTarget = it })
                 "Calendar" -> CalendarScreen(Modifier.padding(padding), ideas.filter { it.dueDate.isNotBlank() }, { focusTarget = it })
                 "Insights" -> InsightsScreen(Modifier.padding(padding), ideas)
+                "Backup" -> BackupScreen(Modifier.padding(padding), { backupExport.launch("mindgrid-backup.json") }, { backupImport.launch(arrayOf("application/json", "text/*")) })
                 else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { toggleFavorite(it) }, { focusTarget = it })
             }
         }
@@ -141,8 +174,21 @@ fun MindgridApp(context: Context) {
                     Text("PROJECT  ·  " + idea.project, color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text("CREATED  ·  " + DateFormat.getDateTimeInstance().format(Date(idea.id)), color = Muted, fontSize = 10.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(if (idea.attachmentUri.isBlank()) "No attachment" else "ATTACHED  ·  " + idea.attachmentName, color = if (idea.attachmentUri.isBlank()) Muted else Cyan, fontSize = 11.sp)
                 } },
-                confirmButton = { TextButton(onClick = { shareIdea(idea) }) { Text("Share / Export", color = Cyan) } },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { attachmentTarget = idea; attachmentPicker.launch(arrayOf("*/*")) }) { Text("Attach file", color = Violet) }
+                        if (idea.attachmentUri.isNotBlank()) TextButton(onClick = {
+                            runCatching {
+                                val view = Intent(Intent.ACTION_VIEW).apply { setDataAndType(Uri.parse(idea.attachmentUri), "*/*"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                                context.startActivity(view)
+                            }
+                        }) { Text("Open", color = Cyan) }
+                        TextButton(onClick = { shareIdea(idea) }) { Text("Share", color = Cyan) }
+                    }
+                },
                 dismissButton = { TextButton(onClick = { focusTarget = null }) { Text("Close", color = Muted) } }
             )
         }
@@ -167,8 +213,8 @@ fun MindgridApp(context: Context) {
 
 @Composable
 fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
-    val items = listOf("Universe", "Vault", "Projects", "Tasks", "Calendar", "Insights", "Timeline", "Search")
-    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Lightbulb, Icons.Default.AccountTree, Icons.Default.AccountTree, Icons.Default.AccountTree, Icons.Default.Search)
+    val items = listOf("Universe", "Vault", "Projects", "Tasks", "Calendar", "Insights", "Timeline", "Search", "Backup")
+    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Lightbulb, Icons.Default.AccountTree, Icons.Default.AccountTree, Icons.Default.AccountTree, Icons.Default.Search, Icons.Default.FolderOpen)
     Box(
         Modifier.fillMaxWidth().background(Night).navigationBarsPadding()
             .padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 5.dp),
@@ -594,6 +640,44 @@ fun InsightsScreen(modifier: Modifier, ideas: List<Idea>) {
     }
 }
 
+
+@Composable
+fun BackupScreen(modifier: Modifier, onExport: () -> Unit, onImport: () -> Unit) {
+    Column(modifier.fillMaxSize().background(Night).padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Text("YOUR DATA, YOUR CONTROL", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Text("Backup & Restore", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+        Text("Save a portable copy of your MINDGRID ideas, tasks, deadlines, favorites and attachment references.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("EXPORT BACKUP", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Create a JSON backup file that you can keep somewhere safe.", color = Muted, fontSize = 12.sp)
+                Button(onClick = onExport, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Export backup") }
+            }
+        }
+        Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("RESTORE BACKUP", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Choose a MINDGRID JSON backup. Restoring replaces the ideas currently stored on this device.", color = Muted, fontSize = 12.sp)
+                OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Choose backup file") }
+            }
+        }
+        Text("Attachments remain in their original file locations. Keep those files available separately when moving to another device.", color = Muted, fontSize = 11.sp)
+    }
+}
+
+private fun Idea.toJson(): JSONObject = JSONObject()
+    .put("id", id).put("title", title).put("note", note).put("project", project)
+    .put("favorite", favorite).put("isTask", isTask).put("completed", completed)
+    .put("dueDate", dueDate).put("attachmentUri", attachmentUri).put("attachmentName", attachmentName)
+
+private fun JSONObject.toIdea(): Idea = Idea(
+    getLong("id"), getString("title"), optString("note"), optString("project", "General"),
+    optBoolean("favorite", false), optBoolean("isTask", false), optBoolean("completed", false),
+    optString("dueDate", ""), optString("attachmentUri", ""), optString("attachmentName", "")
+)
+
 @Composable
 fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
     Column(modifier.fillMaxSize().background(Night).padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -674,13 +758,13 @@ private fun loadIdeas(context: Context): List<Idea> {
         val array = JSONArray(raw)
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"), item.optBoolean("favorite", false), item.optBoolean("isTask", false), item.optBoolean("completed", false), item.optString("dueDate", ""))
+            item.toIdea()
         }
     } catch (_: Exception) { emptyList() }
 }
 
 private fun saveIdeas(context: Context, ideas: List<Idea>) {
     val array = JSONArray()
-    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project).put("favorite", idea.favorite).put("isTask", idea.isTask).put("completed", idea.completed).put("dueDate", idea.dueDate)) }
+    ideas.forEach { idea -> array.put(idea.toJson()) }
     context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
 }
