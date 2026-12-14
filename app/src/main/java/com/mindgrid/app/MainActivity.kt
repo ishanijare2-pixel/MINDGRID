@@ -155,7 +155,7 @@ fun MindgridApp(context: Context) {
                  "Tasks" -> TasksScreen(Modifier.padding(padding), ideas.filter { it.isTask }, { toggleTask(it) }, { focusTarget = it })
                 "Calendar" -> CalendarScreen(Modifier.padding(padding), ideas.filter { it.dueDate.isNotBlank() }, { focusTarget = it })
                 "Insights" -> InsightsScreen(Modifier.padding(padding), ideas)
-                "Backup" -> BackupScreen(Modifier.padding(padding), { backupExport.launch("mindgrid-backup.json") }, { backupImport.launch(arrayOf("application/json", "text/*")) })
+                "Backup" -> BackupScreen(Modifier.padding(padding), { backupExport.launch("mindgrid-backup.json") }, { backupImport.launch(arrayOf("application/json", "text/*")) }, backupMessage)
                 else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { toggleFavorite(it) }, { focusTarget = it })
             }
         }
@@ -673,7 +673,7 @@ fun InsightsScreen(modifier: Modifier, ideas: List<Idea>) {
 
 
 @Composable
-fun BackupScreen(modifier: Modifier, onExport: () -> Unit, onImport: () -> Unit) {
+fun BackupScreen(modifier: Modifier, onExport: () -> Unit, onImport: () -> Unit, backupMessage: String) {
     Column(modifier.fillMaxSize().background(Night).padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Spacer(Modifier.height(12.dp))
         Text("YOUR DATA, YOUR CONTROL", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
