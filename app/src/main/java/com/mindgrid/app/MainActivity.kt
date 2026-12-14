@@ -99,14 +99,21 @@ fun MindgridApp(context: Context) {
             context.contentResolver.openOutputStream(uri)?.use { it.write(JSONArray().also { array -> ideas.forEach { idea -> array.put(idea.toJson()) } }.toString(2).toByteArray()) }
         }
     }
+    var restoreCandidate by remember { mutableStateOf<List<Idea>?>(null) }
+    var backupMessage by remember { mutableStateOf("") }
     val backupImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching {
-            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Could not read backup")
-            val array = JSONArray(raw)
-            val restored = (0 until array.length()).map { array.getJSONObject(it).toIdea() }
-            ideas.clear()
-            ideas.addAll(restored)
-            persist()
+        if (uri != null) {
+            val result = runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Could not read backup")
+                val array = JSONArray(raw)
+                (0 until array.length()).map { array.getJSONObject(it).toIdea() }
+            }
+            result.onSuccess { restored ->
+                restoreCandidate = restored
+                backupMessage = ""
+            }.onFailure {
+                backupMessage = "That file could not be read as a MINDGRID backup. Your current ideas are unchanged."
+            }
         }
     }
     fun toggleFavorite(idea: Idea) {
@@ -190,6 +197,30 @@ fun MindgridApp(context: Context) {
                     }
                 },
                 dismissButton = { TextButton(onClick = { focusTarget = null }) { Text("Close", color = Muted) } }
+            )
+        }
+
+        restoreCandidate?.let { restored ->
+            AlertDialog(
+                onDismissRequest = { restoreCandidate = null },
+                containerColor = PanelRaised,
+                title = { Text("Restore this backup?", color = White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text("This backup contains ${restored.size} saved items. Restoring will replace all ideas currently on this device. Export a backup first if you want to keep the current data.", color = Muted)
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        ideas.clear()
+                        ideas.addAll(restored)
+                        persist()
+                        restoreCandidate = null
+                        backupMessage = "Backup restored successfully."
+                        selected = "Backup"
+                    }) { Text("Restore", color = Cyan) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { restoreCandidate = null }) { Text("Cancel", color = Muted) }
+                }
             )
         }
 
@@ -664,6 +695,9 @@ fun BackupScreen(modifier: Modifier, onExport: () -> Unit, onImport: () -> Unit)
             }
         }
         Text("Attachments remain in their original file locations. Keep those files available separately when moving to another device.", color = Muted, fontSize = 11.sp)
+        if (backupMessage.isNotBlank()) {
+            Text(backupMessage, color = Cyan, fontSize = 12.sp)
+        }
     }
 }
 
