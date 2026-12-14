@@ -5,6 +5,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -202,30 +207,31 @@ fun UniverseScreen(
 
 @Composable
 fun UniverseGraph(ideaCount: Int) {
-    Surface(color = Panel, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth().height(205.dp)) {
+    val pulse = rememberInfiniteTransition(label = "graphPulse")
+    val glow by pulse.animateFloat(initialValue = 0.72f, targetValue = 1f, animationSpec = infiniteRepeatable(tween(1500), repeatMode = RepeatMode.Reverse), label = "nodeGlow")
+    Surface(color = Panel, shape = RoundedCornerShape(30.dp), modifier = Modifier.fillMaxWidth().height(218.dp)) {
         Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
-                val center = Offset(size.width * .5f, size.height * .49f)
-                val points = listOf(
-                    Offset(size.width * .19f, size.height * .28f),
-                    Offset(size.width * .79f, size.height * .25f),
-                    Offset(size.width * .23f, size.height * .75f),
-                    Offset(size.width * .78f, size.height * .72f),
-                    Offset(size.width * .5f, size.height * .12f)
-                )
-                points.take(if (ideaCount == 0) 4 else minOf(ideaCount, 5)).forEachIndexed { index, point ->
-                    drawLine(if (index % 2 == 0) Violet.copy(alpha = .55f) else Cyan.copy(alpha = .5f),
-                        center, point, strokeWidth = 1.5.dp.toPx())
-                    drawCircle(if (index % 2 == 0) Violet else Cyan, (4 + (index % 2)).dp.toPx(), point)
+                val center = Offset(size.width * .5f, size.height * .48f)
+                val points = listOf(Offset(size.width * .17f, size.height * .30f), Offset(size.width * .82f, size.height * .27f), Offset(size.width * .22f, size.height * .75f), Offset(size.width * .79f, size.height * .73f), Offset(size.width * .50f, size.height * .12f))
+                val count = if (ideaCount == 0) 4 else minOf(ideaCount, points.size)
+                points.take(count).forEachIndexed { index, point ->
+                    drawLine(if (index % 2 == 0) Violet.copy(alpha = .52f) else Cyan.copy(alpha = .48f), center, point, strokeWidth = 1.6.dp.toPx())
+                    drawCircle(if (index % 2 == 0) Violet.copy(alpha = glow) else Cyan.copy(alpha = glow), (5 + (index % 2)).dp.toPx(), point)
+                    drawCircle(if (index % 2 == 0) Violet.copy(alpha = .12f) else Cyan.copy(alpha = .12f), 14.dp.toPx(), point)
                 }
-                drawCircle(Violet.copy(alpha = .12f), 46.dp.toPx(), center)
-                drawCircle(Cyan.copy(alpha = .13f), 31.dp.toPx(), center)
-                drawCircle(Cyan, 7.dp.toPx(), center)
+                drawCircle(Violet.copy(alpha = .10f), 53.dp.toPx(), center)
+                drawCircle(Cyan.copy(alpha = .15f), 35.dp.toPx(), center)
+                drawCircle(Cyan.copy(alpha = glow), 8.dp.toPx(), center)
             }
-            Text("KNOWLEDGE MAP", Modifier.align(Alignment.TopStart).padding(17.dp),
-                color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
-            val status = if (ideaCount == 0) "Your universe is waiting" else ideaCount.toString() + " ideas in your universe"
-            Text(status, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), color = Muted, fontSize = 11.sp)
+            Row(Modifier.align(Alignment.TopStart).padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).background(Cyan, CircleShape))
+                Spacer(Modifier.width(8.dp))
+                Text("LIVE KNOWLEDGE MAP", color = Muted, fontSize = 9.sp, letterSpacing = 1.4.sp)
+            }
+            Surface(color = PanelRaised.copy(alpha = .92f), shape = RoundedCornerShape(18.dp), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
+                Text(if (ideaCount == 0) "Your universe is waiting" else "$ideaCount ideas · ready to connect", Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = White, fontSize = 10.sp)
+            }
         }
     }
 }
