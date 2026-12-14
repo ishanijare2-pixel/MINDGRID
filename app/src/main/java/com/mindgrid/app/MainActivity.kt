@@ -16,6 +16,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,7 +55,7 @@ private val Muted = Color(0xFF929BB4)
 private val White = Color(0xFFF5F6FC)
 private val Pink = Color(0xFFFF8AB7)
 
-data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false)
+data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false, val isTask: Boolean = false, val completed: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,9 +72,14 @@ fun MindgridApp(context: Context) {
     var showEditor by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<Idea?>(null) }
     var focusTarget by remember { mutableStateOf<Idea?>(null) }
+    fun persist() = saveIdeas(context, ideas)
     fun toggleFavorite(idea: Idea) {
         val index = ideas.indexOfFirst { it.id == idea.id }
         if (index >= 0) { ideas[index] = ideas[index].copy(favorite = !ideas[index].favorite); persist() }
+    }
+    fun toggleTask(idea: Idea) {
+        val index = ideas.indexOfFirst { it.id == idea.id }
+        if (index >= 0) { ideas[index] = ideas[index].copy(completed = !ideas[index].completed); persist() }
     }
     fun shareIdea(idea: Idea) {
         val date = DateFormat.getDateTimeInstance().format(Date(idea.id))
@@ -80,8 +87,6 @@ fun MindgridApp(context: Context) {
         val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, idea.title); putExtra(Intent.EXTRA_TEXT, shareText) }
         context.startActivity(Intent.createChooser(intent, "Share idea"))
     }
-
-    fun persist() = saveIdeas(context, ideas)
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Panel, primary = Violet, secondary = Cyan,
@@ -104,16 +109,17 @@ fun MindgridApp(context: Context) {
                 "Vault" -> VaultScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
                 "Projects" -> ProjectsScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
                 "Timeline" -> TimelineScreen(Modifier.padding(padding), ideas, { focusTarget = it }, { toggleFavorite(it) })
+                "Tasks" -> TasksScreen(Modifier.padding(padding), ideas.filter { it.isTask }, { toggleTask(it) }, { focusTarget = it })
                 else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { toggleFavorite(it) }, { focusTarget = it })
             }
         }
 
         if (showEditor) {
-            IdeaEditorDialog(editing, { showEditor = false }) { title, note, project ->
-                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note, project))
+            IdeaEditorDialog(editing, { showEditor = false }) { title, note, project, isTask ->
+                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note, project, isTask = isTask))
                 else {
                     val index = ideas.indexOfFirst { it.id == editing!!.id }
-                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note, project = project)
+                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note, project = project, isTask = isTask)
                 }
                 persist()
                 showEditor = false
@@ -155,8 +161,8 @@ fun MindgridApp(context: Context) {
 
 @Composable
 fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
-    val items = listOf("Universe", "Vault", "Projects", "Timeline", "Search")
-    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.AccountTree, Icons.Default.Search)
+    val items = listOf("Universe", "Vault", "Projects", "Tasks", "Timeline", "Search")
+    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Lightbulb, Icons.Default.AccountTree, Icons.Default.Search)
     Box(
         Modifier.fillMaxWidth().background(Night).navigationBarsPadding()
             .padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 5.dp),
@@ -198,7 +204,7 @@ fun UniverseScreen(
             Spacer(Modifier.height(8.dp))
             Text("Your ideas, connected in one universe.", color = Muted, fontSize = 13.sp)
             Spacer(Modifier.height(24.dp))
-            UniverseGraph(ideas.size)
+            UniverseGraph(ideas, onFocus)
             Spacer(Modifier.height(22.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard("IDEAS", ideas.size.toString(), Modifier.weight(1f))
@@ -235,19 +241,29 @@ fun UniverseScreen(
 }
 
 @Composable
-fun UniverseGraph(ideaCount: Int) {
+fun UniverseGraph(ideas: List<Idea>, onOpen: (Idea) -> Unit) {
     val pulse = rememberInfiniteTransition(label = "graphPulse")
     val glow by pulse.animateFloat(initialValue = 0.72f, targetValue = 1f, animationSpec = infiniteRepeatable(tween(1500), repeatMode = RepeatMode.Reverse), label = "nodeGlow")
+    val nodes = ideas.take(6)
+    val positions = listOf(Offset(.17f,.30f), Offset(.82f,.27f), Offset(.22f,.75f), Offset(.79f,.73f), Offset(.50f,.12f), Offset(.50f,.88f))
     Surface(color = Panel, shape = RoundedCornerShape(30.dp), modifier = Modifier.fillMaxWidth().height(218.dp)) {
         Box(Modifier.fillMaxSize()) {
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().pointerInput(nodes) {
+                detectTapGestures { tap ->
+                    if (nodes.isNotEmpty()) {
+                        val nearest = positions.take(nodes.size).mapIndexed { index, p ->
+                            index to ((tap.x - p.x * size.width) * (tap.x - p.x * size.width) + (tap.y - p.y * size.height) * (tap.y - p.y * size.height))
+                        }.minByOrNull { it.second }
+                        if (nearest != null && nearest.second < 48.dp.toPx() * 48.dp.toPx()) onOpen(nodes[nearest.first])
+                    }
+                }
+            }) {
                 val center = Offset(size.width * .5f, size.height * .48f)
-                val points = listOf(Offset(size.width * .17f, size.height * .30f), Offset(size.width * .82f, size.height * .27f), Offset(size.width * .22f, size.height * .75f), Offset(size.width * .79f, size.height * .73f), Offset(size.width * .50f, size.height * .12f))
-                val count = if (ideaCount == 0) 4 else minOf(ideaCount, points.size)
-                points.take(count).forEachIndexed { index, point ->
+                positions.take(if (nodes.isEmpty()) 4 else nodes.size).forEachIndexed { index, p ->
+                    val point = Offset(size.width * p.x, size.height * p.y)
                     drawLine(if (index % 2 == 0) Violet.copy(alpha = .52f) else Cyan.copy(alpha = .48f), center, point, strokeWidth = 1.6.dp.toPx())
-                    drawCircle(if (index % 2 == 0) Violet.copy(alpha = glow) else Cyan.copy(alpha = glow), (5 + (index % 2)).dp.toPx(), point)
-                    drawCircle(if (index % 2 == 0) Violet.copy(alpha = .12f) else Cyan.copy(alpha = .12f), 14.dp.toPx(), point)
+                    drawCircle(if (index % 2 == 0) Violet.copy(alpha = glow) else Cyan.copy(alpha = glow), 7.dp.toPx(), point)
+                    drawCircle(if (index % 2 == 0) Violet.copy(alpha = .12f) else Cyan.copy(alpha = .12f), 16.dp.toPx(), point)
                 }
                 drawCircle(Violet.copy(alpha = .10f), 53.dp.toPx(), center)
                 drawCircle(Cyan.copy(alpha = .15f), 35.dp.toPx(), center)
@@ -256,10 +272,10 @@ fun UniverseGraph(ideaCount: Int) {
             Row(Modifier.align(Alignment.TopStart).padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(7.dp).background(Cyan, CircleShape))
                 Spacer(Modifier.width(8.dp))
-                Text("LIVE KNOWLEDGE MAP", color = Muted, fontSize = 9.sp, letterSpacing = 1.4.sp)
+                Text("TAP A NODE TO OPEN AN IDEA", color = Muted, fontSize = 9.sp, letterSpacing = 1.2.sp)
             }
             Surface(color = PanelRaised.copy(alpha = .92f), shape = RoundedCornerShape(18.dp), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
-                Text(if (ideaCount == 0) "Your universe is waiting" else "$ideaCount ideas · ready to connect", Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = White, fontSize = 10.sp)
+                Text(if (ideas.isEmpty()) "Your universe is waiting" else "${ideas.size} ideas · tap a node", Modifier.padding(horizontal = 14.dp, vertical = 7.dp), color = White, fontSize = 10.sp)
             }
         }
     }
@@ -448,6 +464,48 @@ fun TimelineScreen(modifier: Modifier, ideas: List<Idea>, onFocus: (Idea) -> Uni
     }
 }
 
+
+@Composable
+fun TasksScreen(modifier: Modifier, tasks: List<Idea>, onToggle: (Idea) -> Unit, onOpen: (Idea) -> Unit) {
+    val ordered = tasks.sortedBy { it.completed }
+    val done = tasks.count { it.completed }
+    LazyColumn(modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("MAKE IDEAS HAPPEN", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Text("Tasks & Actions", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("Turn thoughts into progress.", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("TOTAL", tasks.size.toString(), Modifier.weight(1f))
+                StatCard("COMPLETED", done.toString(), Modifier.weight(1f))
+                StatCard("LEFT", (tasks.size - done).toString(), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(14.dp))
+            if (tasks.isEmpty()) {
+                Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("No tasks yet. Create an idea and select “Add to Tasks”.", color = Muted, modifier = Modifier.padding(18.dp), fontSize = 13.sp)
+                }
+            }
+        }
+        items(ordered, key = { "task-" + it.id }) { task ->
+            Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().clickable { onOpen(task) }) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = task.completed, onCheckedChange = { onToggle(task) }, colors = CheckboxDefaults.colors(checkedColor = Cyan))
+                    Column(Modifier.weight(1f)) {
+                        Text(task.title, color = if (task.completed) Muted else White, fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (task.completed) androidx.compose.ui.text.style.TextDecoration.LineThrough else null)
+                        if (task.note.isNotBlank()) Text(task.note, color = Muted, fontSize = 11.sp, maxLines = 2)
+                        Text(task.project, color = Violet, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
     Column(modifier.fillMaxSize().background(Night).padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -464,10 +522,11 @@ fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
 }
 
 @Composable
-fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
+fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String, String, Boolean) -> Unit) {
     var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
     var note by remember(existing) { mutableStateOf(existing?.note.orEmpty()) }
     var project by remember(existing) { mutableStateOf(existing?.project ?: "General") }
+    var isTask by remember(existing) { mutableStateOf(existing?.isTask ?: false) }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = PanelRaised, shape = RoundedCornerShape(28.dp),
         title = { Text(if (existing == null) "New idea" else "Edit idea", color = White, fontWeight = FontWeight.Bold) },
@@ -486,6 +545,11 @@ fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, St
                         focusedLabelColor = Violet, unfocusedLabelColor = Muted, focusedTextColor = White,
                         unfocusedTextColor = White, cursorColor = Cyan))
                 Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = isTask, onCheckedChange = { isTask = it }, colors = CheckboxDefaults.colors(checkedColor = Cyan))
+                    Text("Add to Tasks", color = White, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(value = project, onValueChange = { project = it }, label = { Text("Project space") },
                     singleLine = true, placeholder = { Text("e.g. App design, Studies, Research") },
                     shape = RoundedCornerShape(16.dp),
@@ -495,7 +559,7 @@ fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, St
             }
         },
         confirmButton = {
-            Button(onClick = { if (title.trim().isNotEmpty()) onSave(title.trim(), note.trim(), project.trim().ifBlank { "General" }) },
+            Button(onClick = { if (title.trim().isNotEmpty()) onSave(title.trim(), note.trim(), project.trim().ifBlank { "General" }, isTask) },
                 enabled = title.trim().isNotEmpty(), shape = RoundedCornerShape(18.dp)) { Text("Save idea") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } }
@@ -508,13 +572,13 @@ private fun loadIdeas(context: Context): List<Idea> {
         val array = JSONArray(raw)
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"), item.optBoolean("favorite", false))
+            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"), item.optBoolean("favorite", false), item.optBoolean("isTask", false), item.optBoolean("completed", false))
         }
     } catch (_: Exception) { emptyList() }
 }
 
 private fun saveIdeas(context: Context, ideas: List<Idea>) {
     val array = JSONArray()
-    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project).put("favorite", idea.favorite)) }
+    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project).put("favorite", idea.favorite).put("isTask", idea.isTask).put("completed", idea.completed)) }
     context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
 }
