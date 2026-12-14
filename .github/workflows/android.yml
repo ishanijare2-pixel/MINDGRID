@@ -5,6 +5,9 @@ on:
   push:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,9 +29,53 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: MINDGRID-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Build and verify signed release APK
+        id: signed_release
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MINDGRID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MINDGRID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MINDGRID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MINDGRID_KEY_PASSWORD }}
+        run: |
+          set +x
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Signing secrets are not configured; skipping signed release build."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYSTORE_FILE="$RUNNER_TEMP/mindgrid-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          export MINDGRID_KEYSTORE_PATH="$KEYSTORE_FILE"
+          export MINDGRID_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          export MINDGRID_KEY_ALIAS="$KEY_ALIAS"
+          export MINDGRID_KEY_PASSWORD="$KEY_PASSWORD"
+
+          gradle --no-daemon assembleRelease
+
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [ ! -f "$APK" ] || [ -z "$APKSIGNER" ]; then
+            echo "Release APK or apksigner was not found."
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+          rm -f "$KEYSTORE_FILE"
+
+      - name: Upload signed release APK
+        if: steps.signed_release.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MINDGRID-signed-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
