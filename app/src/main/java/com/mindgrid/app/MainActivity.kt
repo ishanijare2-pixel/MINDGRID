@@ -50,7 +50,7 @@ private val Muted = Color(0xFF929BB4)
 private val White = Color(0xFFF5F6FC)
 private val Pink = Color(0xFFFF8AB7)
 
-data class Idea(val id: Long, val title: String, val note: String)
+data class Idea(val id: Long, val title: String, val note: String, val project: String = "General")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,17 +89,17 @@ fun MindgridApp(context: Context) {
                 "Universe" -> UniverseScreen(Modifier.padding(padding), ideas,
                     { editing = null; showEditor = true }, { editing = it; showEditor = true }, { deleteTarget = it })
                 "Vault" -> VaultScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it })
-                "Projects" -> ComingSoonScreen(Modifier.padding(padding), "Project Spaces", "A calmer way to organise ideas by project.")
-                else -> ComingSoonScreen(Modifier.padding(padding), "Search", "Search across your knowledge universe is coming in the next upgrade.")
+                "Projects" -> ProjectsScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it })
+                else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true })
             }
         }
 
         if (showEditor) {
-            IdeaEditorDialog(editing, { showEditor = false }) { title, note ->
-                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note))
+            IdeaEditorDialog(editing, { showEditor = false }) { title, note, project ->
+                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note, project))
                 else {
                     val index = ideas.indexOfFirst { it.id == editing!!.id }
-                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note)
+                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note, project = project)
                 }
                 persist()
                 showEditor = false
@@ -285,6 +285,99 @@ fun VaultScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, o
     }
 }
 
+
+@Composable
+fun ProjectsScreen(
+    modifier: Modifier, ideas: List<Idea>,
+    onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit
+) {
+    val groups = ideas.groupBy { it.project.ifBlank { "General" } }.toSortedMap()
+    LazyColumn(
+        modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp)
+    ) {
+        item {
+            Text("WORKSPACES", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Text("Project Spaces", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("Your ideas, organised by what you're building.", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("SPACES", groups.size.toString(), Modifier.weight(1f))
+                StatCard("IDEAS", ideas.size.toString(), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(22.dp))
+            if (ideas.isEmpty()) {
+                Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("Create an idea and give it a project name to start your first space.",
+                        Modifier.padding(20.dp), color = Muted, fontSize = 13.sp)
+                }
+            }
+        }
+        groups.forEach { (name, entries) ->
+            item(key = "project-\$name") {
+                Row(Modifier.padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(34.dp).background(PanelRaised, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Violet, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(name, color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Text("\${entries.size} ideas", color = Muted, fontSize = 10.sp)
+                }
+            }
+            items(entries, key = { "idea-\${it.id}" }) { idea ->
+                IdeaCard(idea, { onEdit(idea) }, { onDelete(idea) })
+                Spacer(Modifier.height(9.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val results = remember(query, ideas.toList()) {
+        if (query.isBlank()) emptyList()
+        else ideas.filter {
+            it.title.contains(query, ignoreCase = true) ||
+                it.note.contains(query, ignoreCase = true) ||
+                it.project.contains(query, ignoreCase = true)
+        }
+    }
+    Column(modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp)) {
+        Spacer(Modifier.height(28.dp))
+        Text("FIND ANYTHING", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Text("Search your universe", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+        OutlinedTextField(
+            value = query, onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Search ideas, notes, projects…", color = Muted) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Cyan) },
+            singleLine = true, shape = RoundedCornerShape(22.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Violet, unfocusedBorderColor = PanelRaised,
+                focusedTextColor = White, unfocusedTextColor = White, cursorColor = Cyan
+            )
+        )
+        Spacer(Modifier.height(16.dp))
+        if (query.isBlank()) {
+            Text("Search across idea titles, notes and project spaces.", color = Muted, fontSize = 13.sp)
+        } else if (results.isEmpty()) {
+            Text("No matches found. Try another word.", color = Muted, fontSize = 13.sp)
+        } else {
+            Text("\${results.size} MATCHES", color = Violet, fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(results, key = { it.id }) { idea -> IdeaCard(idea, { onEdit(idea) }, {}) }
+            }
+        }
+    }
+}
+
 @Composable
 fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
     Column(modifier.fillMaxSize().background(Night).padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -301,9 +394,10 @@ fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
 }
 
 @Composable
-fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
     var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
     var note by remember(existing) { mutableStateOf(existing?.note.orEmpty()) }
+    var project by remember(existing) { mutableStateOf(existing?.project ?: "General") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = PanelRaised, shape = RoundedCornerShape(28.dp),
         title = { Text(if (existing == null) "New idea" else "Edit idea", color = White, fontWeight = FontWeight.Bold) },
@@ -321,10 +415,17 @@ fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, St
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Muted.copy(alpha = .35f),
                         focusedLabelColor = Violet, unfocusedLabelColor = Muted, focusedTextColor = White,
                         unfocusedTextColor = White, cursorColor = Cyan))
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = project, onValueChange = { project = it }, label = { Text("Project space") },
+                    singleLine = true, placeholder = { Text("e.g. App design, Studies, Research") },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                        focusedLabelColor = Violet, unfocusedLabelColor = Muted, focusedTextColor = White,
+                        unfocusedTextColor = White, cursorColor = Cyan))
             }
         },
         confirmButton = {
-            Button(onClick = { if (title.trim().isNotEmpty()) onSave(title.trim(), note.trim()) },
+            Button(onClick = { if (title.trim().isNotEmpty()) onSave(title.trim(), note.trim(), project.trim().ifBlank { "General" }) },
                 enabled = title.trim().isNotEmpty(), shape = RoundedCornerShape(18.dp)) { Text("Save idea") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } }
@@ -337,13 +438,13 @@ private fun loadIdeas(context: Context): List<Idea> {
         val array = JSONArray(raw)
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            Idea(item.getLong("id"), item.getString("title"), item.optString("note"))
+            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"))
         }
     } catch (_: Exception) { emptyList() }
 }
 
 private fun saveIdeas(context: Context, ideas: List<Idea>) {
     val array = JSONArray()
-    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note)) }
+    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project)) }
     context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
 }
