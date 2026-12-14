@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.content.Intent
 import java.text.DateFormat
 import java.util.Date
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
@@ -17,6 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,7 +59,7 @@ private val Muted = Color(0xFF929BB4)
 private val White = Color(0xFFF5F6FC)
 private val Pink = Color(0xFFFF8AB7)
 
-data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false, val isTask: Boolean = false, val completed: Boolean = false)
+data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false, val isTask: Boolean = false, val completed: Boolean = false, val dueDate: String = "")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,17 +113,19 @@ fun MindgridApp(context: Context) {
                 "Vault" -> VaultScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
                 "Projects" -> ProjectsScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
                 "Timeline" -> TimelineScreen(Modifier.padding(padding), ideas, { focusTarget = it }, { toggleFavorite(it) })
-                "Tasks" -> TasksScreen(Modifier.padding(padding), ideas.filter { it.isTask }, { toggleTask(it) }, { focusTarget = it })
+                 "Tasks" -> TasksScreen(Modifier.padding(padding), ideas.filter { it.isTask }, { toggleTask(it) }, { focusTarget = it })
+                "Calendar" -> CalendarScreen(Modifier.padding(padding), ideas.filter { it.dueDate.isNotBlank() }, { focusTarget = it })
+                "Insights" -> InsightsScreen(Modifier.padding(padding), ideas)
                 else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { toggleFavorite(it) }, { focusTarget = it })
             }
         }
 
         if (showEditor) {
-            IdeaEditorDialog(editing, { showEditor = false }) { title, note, project, isTask ->
-                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note, project, isTask = isTask))
+            IdeaEditorDialog(editing, { showEditor = false }) { title, note, project, isTask, dueDate ->
+                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note, project, isTask = isTask, dueDate = dueDate))
                 else {
                     val index = ideas.indexOfFirst { it.id == editing!!.id }
-                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note, project = project, isTask = isTask)
+                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note, project = project, isTask = isTask, dueDate = dueDate)
                 }
                 persist()
                 showEditor = false
@@ -161,8 +167,8 @@ fun MindgridApp(context: Context) {
 
 @Composable
 fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
-    val items = listOf("Universe", "Vault", "Projects", "Tasks", "Timeline", "Search")
-    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Lightbulb, Icons.Default.AccountTree, Icons.Default.Search)
+    val items = listOf("Universe", "Vault", "Projects", "Tasks", "Calendar", "Insights", "Timeline", "Search")
+    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Lightbulb, Icons.Default.AccountTree, Icons.Default.AccountTree, Icons.Default.AccountTree, Icons.Default.Search)
     Box(
         Modifier.fillMaxWidth().background(Night).navigationBarsPadding()
             .padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 5.dp),
@@ -170,12 +176,12 @@ fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
     ) {
         Surface(color = PanelRaised, shape = RoundedCornerShape(32.dp), tonalElevation = 8.dp,
             shadowElevation = 12.dp, modifier = Modifier.fillMaxWidth().height(66.dp)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 items.forEachIndexed { index, item ->
                     val active = selected == item
                     val tint by animateColorAsState(if (active) Cyan else Muted, label = "navTint")
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable { onSelect(item) },
+                        Modifier.width(66.dp).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable { onSelect(item) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                     ) {
                         Icon(icons[index], contentDescription = item, tint = tint, modifier = Modifier.size(21.dp))
@@ -506,6 +512,88 @@ fun TasksScreen(modifier: Modifier, tasks: List<Idea>, onToggle: (Idea) -> Unit,
     }
 }
 
+
+@Composable
+fun CalendarScreen(modifier: Modifier, dated: List<Idea>, onOpen: (Idea) -> Unit) {
+    val today = LocalDate.now()
+    val ordered = dated.sortedBy { it.dueDate }
+    val overdue = ordered.count { !it.completed && runCatching { LocalDate.parse(it.dueDate).isBefore(today) }.getOrDefault(false) }
+    LazyColumn(modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("PLAN YOUR NEXT MOVE", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Text("Calendar & Deadlines", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("A simple agenda for ideas with a due date.", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("DATED", ordered.size.toString(), Modifier.weight(1f))
+                StatCard("OVERDUE", overdue.toString(), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(18.dp))
+            if (ordered.isEmpty()) Text("No deadlines yet. Add a date while creating or editing an idea.", color = Muted, fontSize = 13.sp)
+        }
+        items(ordered, key = { "date-" + it.id }) { idea ->
+            val due = runCatching { LocalDate.parse(idea.dueDate) }.getOrNull()
+            val isLate = !idea.completed && due?.isBefore(today) == true
+            Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().clickable { onOpen(idea) }) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(idea.dueDate, color = if (isLate) Pink else Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(5.dp))
+                    Text(idea.title, color = if (idea.completed) Muted else White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(idea.project + if (idea.completed) " · Completed" else if (isLate) " · Overdue" else " · Upcoming",
+                        color = if (isLate) Pink else Muted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InsightsScreen(modifier: Modifier, ideas: List<Idea>) {
+    val total = ideas.size
+    val tasks = ideas.filter { it.isTask }
+    val completed = tasks.count { it.completed }
+    val favorites = ideas.count { it.favorite }
+    val projects = ideas.map { it.project.ifBlank { "General" } }.distinct().size
+    val completion = if (tasks.isEmpty()) 0f else completed.toFloat() / tasks.size
+    LazyColumn(modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("YOUR THINKING, AT A GLANCE", color = Cyan, fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Text("Knowledge Insights", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("A snapshot of your personal knowledge space.", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("IDEAS", total.toString(), Modifier.weight(1f))
+                StatCard("PROJECTS", projects.toString(), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("FAVORITES", favorites.toString(), Modifier.weight(1f))
+                StatCard("TASKS", tasks.size.toString(), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("TASK COMPLETION", color = Muted, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Text("$completed of ${tasks.size} tasks completed", color = White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(progress = { completion }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                        color = Cyan, trackColor = PanelRaised)
+                    Spacer(Modifier.height(8.dp))
+                    Text("${(completion * 100).toInt()}% complete", color = Cyan, fontSize = 11.sp)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("Insights are calculated on this device from your saved ideas and tasks.", color = Muted, fontSize = 11.sp)
+        }
+    }
+}
+
 @Composable
 fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
     Column(modifier.fillMaxSize().background(Night).padding(24.dp), verticalArrangement = Arrangement.Center) {
@@ -522,11 +610,13 @@ fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
 }
 
 @Composable
-fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String, String, Boolean) -> Unit) {
+fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String, String, Boolean, String) -> Unit) {
     var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
     var note by remember(existing) { mutableStateOf(existing?.note.orEmpty()) }
     var project by remember(existing) { mutableStateOf(existing?.project ?: "General") }
     var isTask by remember(existing) { mutableStateOf(existing?.isTask ?: false) }
+    var dueDate by remember(existing) { mutableStateOf(existing?.dueDate.orEmpty()) }
+    var dateError by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = PanelRaised, shape = RoundedCornerShape(28.dp),
         title = { Text(if (existing == null) "New idea" else "Edit idea", color = White, fontWeight = FontWeight.Bold) },
@@ -550,6 +640,14 @@ fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, St
                     Text("Add to Tasks", color = White, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = dueDate, onValueChange = { dueDate = it; dateError = false }, label = { Text("Deadline (YYYY-MM-DD, optional)") },
+                    singleLine = true, placeholder = { Text("2026-12-31") }, shape = RoundedCornerShape(16.dp),
+                    isError = dateError,
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                        focusedLabelColor = Violet, unfocusedLabelColor = Muted, focusedTextColor = White,
+                        unfocusedTextColor = White, cursorColor = Cyan))
+                if (dateError) Text("Use a valid date such as 2026-12-31.", color = Pink, fontSize = 11.sp)
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(value = project, onValueChange = { project = it }, label = { Text("Project space") },
                     singleLine = true, placeholder = { Text("e.g. App design, Studies, Research") },
                     shape = RoundedCornerShape(16.dp),
@@ -559,7 +657,11 @@ fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, St
             }
         },
         confirmButton = {
-            Button(onClick = { if (title.trim().isNotEmpty()) onSave(title.trim(), note.trim(), project.trim().ifBlank { "General" }, isTask) },
+            Button(onClick = {
+                val valid = dueDate.isBlank() || try { LocalDate.parse(dueDate.trim()); true } catch (_: DateTimeParseException) { false }
+                dateError = !valid
+                if (title.trim().isNotEmpty() && valid) onSave(title.trim(), note.trim(), project.trim().ifBlank { "General" }, isTask, dueDate.trim())
+            },
                 enabled = title.trim().isNotEmpty(), shape = RoundedCornerShape(18.dp)) { Text("Save idea") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } }
@@ -572,13 +674,13 @@ private fun loadIdeas(context: Context): List<Idea> {
         val array = JSONArray(raw)
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"), item.optBoolean("favorite", false), item.optBoolean("isTask", false), item.optBoolean("completed", false))
+            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"), item.optBoolean("favorite", false), item.optBoolean("isTask", false), item.optBoolean("completed", false), item.optString("dueDate", ""))
         }
     } catch (_: Exception) { emptyList() }
 }
 
 private fun saveIdeas(context: Context, ideas: List<Idea>) {
     val array = JSONArray()
-    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project).put("favorite", idea.favorite).put("isTask", idea.isTask).put("completed", idea.completed)) }
+    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project).put("favorite", idea.favorite).put("isTask", idea.isTask).put("completed", idea.completed).put("dueDate", idea.dueDate)) }
     context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
 }
