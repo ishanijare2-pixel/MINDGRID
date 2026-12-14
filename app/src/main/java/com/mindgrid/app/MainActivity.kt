@@ -2,6 +2,9 @@ package com.mindgrid.app
 
 import android.content.Context
 import android.os.Bundle
+import android.content.Intent
+import java.text.DateFormat
+import java.util.Date
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
@@ -50,7 +53,7 @@ private val Muted = Color(0xFF929BB4)
 private val White = Color(0xFFF5F6FC)
 private val Pink = Color(0xFFFF8AB7)
 
-data class Idea(val id: Long, val title: String, val note: String, val project: String = "General")
+data class Idea(val id: Long, val title: String, val note: String, val project: String = "General", val favorite: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,6 +69,17 @@ fun MindgridApp(context: Context) {
     var editing by remember { mutableStateOf<Idea?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<Idea?>(null) }
+    var focusTarget by remember { mutableStateOf<Idea?>(null) }
+    fun toggleFavorite(idea: Idea) {
+        val index = ideas.indexOfFirst { it.id == idea.id }
+        if (index >= 0) { ideas[index] = ideas[index].copy(favorite = !ideas[index].favorite); persist() }
+    }
+    fun shareIdea(idea: Idea) {
+        val date = DateFormat.getDateTimeInstance().format(Date(idea.id))
+        val shareText = idea.title + "\n\n" + idea.note + "\n\nProject: " + idea.project + "\nCreated: " + date + "\n\nMade with MINDGRID"
+        val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, idea.title); putExtra(Intent.EXTRA_TEXT, shareText) }
+        context.startActivity(Intent.createChooser(intent, "Share idea"))
+    }
 
     fun persist() = saveIdeas(context, ideas)
 
@@ -86,11 +100,11 @@ fun MindgridApp(context: Context) {
             floatingActionButtonPosition = FabPosition.End
         ) { padding ->
             when (selected) {
-                "Universe" -> UniverseScreen(Modifier.padding(padding), ideas,
-                    { editing = null; showEditor = true }, { editing = it; showEditor = true }, { deleteTarget = it })
-                "Vault" -> VaultScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it })
-                "Projects" -> ProjectsScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it })
-                else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true })
+                "Universe" -> UniverseScreen(Modifier.padding(padding), ideas, { editing = null; showEditor = true }, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
+                "Vault" -> VaultScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
+                "Projects" -> ProjectsScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it }, { toggleFavorite(it) }, { focusTarget = it })
+                "Timeline" -> TimelineScreen(Modifier.padding(padding), ideas, { focusTarget = it }, { toggleFavorite(it) })
+                else -> SearchScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { toggleFavorite(it) }, { focusTarget = it })
             }
         }
 
@@ -104,6 +118,21 @@ fun MindgridApp(context: Context) {
                 persist()
                 showEditor = false
             }
+        }
+
+        focusTarget?.let { idea ->
+            AlertDialog(onDismissRequest = { focusTarget = null }, containerColor = PanelRaised,
+                title = { Text(idea.title, color = White, fontWeight = FontWeight.Bold) },
+                text = { Column {
+                    Text(if (idea.note.isBlank()) "No notes added yet." else idea.note, color = Muted)
+                    Spacer(Modifier.height(12.dp))
+                    Text("PROJECT  ·  " + idea.project, color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("CREATED  ·  " + DateFormat.getDateTimeInstance().format(Date(idea.id)), color = Muted, fontSize = 10.sp)
+                } },
+                confirmButton = { TextButton(onClick = { shareIdea(idea) }) { Text("Share / Export", color = Cyan) } },
+                dismissButton = { TextButton(onClick = { focusTarget = null }) { Text("Close", color = Muted) } }
+            )
         }
 
         deleteTarget?.let { target ->
@@ -126,8 +155,8 @@ fun MindgridApp(context: Context) {
 
 @Composable
 fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
-    val items = listOf("Universe", "Vault", "Projects", "Search")
-    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Search)
+    val items = listOf("Universe", "Vault", "Projects", "Timeline", "Search")
+    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.AccountTree, Icons.Default.Search)
     Box(
         Modifier.fillMaxWidth().background(Night).navigationBarsPadding()
             .padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 5.dp),
@@ -156,7 +185,7 @@ fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
 @Composable
 fun UniverseScreen(
     modifier: Modifier, ideas: List<Idea>, onCreate: () -> Unit,
-    onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit
+    onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit, onFavorite: (Idea) -> Unit, onFocus: (Idea) -> Unit
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
@@ -199,7 +228,7 @@ fun UniverseScreen(
             }
         }
         items(ideas, key = { it.id }) { idea ->
-            IdeaCard(idea, { onEdit(idea) }, { onDelete(idea) })
+            IdeaCard(idea, { onEdit(idea) }, { onDelete(idea) }, { onFavorite(idea) }, { onFocus(idea) })
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -248,7 +277,7 @@ fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun IdeaCard(idea: Idea, onEdit: () -> Unit, onDelete: () -> Unit) {
+fun IdeaCard(idea: Idea, onEdit: () -> Unit, onDelete: () -> Unit, onFavorite: () -> Unit = {}, onFocus: () -> Unit = {}) {
     Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).background(PanelRaised, CircleShape), contentAlignment = Alignment.Center) {
@@ -256,12 +285,13 @@ fun IdeaCard(idea: Idea, onEdit: () -> Unit, onDelete: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(idea.title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(idea.title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.clickable { onFocus() })
                 if (idea.note.isNotBlank()) {
                     Spacer(Modifier.height(3.dp))
                     Text(idea.note, color = Muted, fontSize = 11.sp, maxLines = 2)
                 }
             }
+            TextButton(onClick = onFavorite, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)) { Text(if (idea.favorite) "★" else "☆", color = if (idea.favorite) Cyan else Muted, fontSize = 18.sp) }
             IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit idea", tint = Violet, modifier = Modifier.size(18.dp)) }
             IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, contentDescription = "Delete idea", tint = Muted, modifier = Modifier.size(19.dp)) }
         }
@@ -269,7 +299,7 @@ fun IdeaCard(idea: Idea, onEdit: () -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-fun VaultScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit) {
+fun VaultScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit, onFavorite: (Idea) -> Unit, onFocus: (Idea) -> Unit) {
     Column(modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(28.dp))
         Text("YOUR LIBRARY", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
@@ -280,7 +310,7 @@ fun VaultScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, o
         Spacer(Modifier.height(20.dp))
         if (ideas.isEmpty()) Text("Your saved ideas will appear here.", color = Muted, fontSize = 13.sp)
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
-            items(ideas, key = { it.id }) { IdeaCard(it, { onEdit(it) }, { onDelete(it) }) }
+            items(ideas, key = { it.id }) { IdeaCard(it, { onEdit(it) }, { onDelete(it) }, { onFavorite(it) }, { onFocus(it) }) }
         }
     }
 }
@@ -289,7 +319,7 @@ fun VaultScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, o
 @Composable
 fun ProjectsScreen(
     modifier: Modifier, ideas: List<Idea>,
-    onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit
+    onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit, onFavorite: (Idea) -> Unit, onFocus: (Idea) -> Unit
 ) {
     val groups = ideas.groupBy { it.project.ifBlank { "General" } }.toSortedMap()
     LazyColumn(
@@ -328,7 +358,7 @@ fun ProjectsScreen(
                 }
             }
             items(entries, key = { "idea-\${it.id}" }) { idea ->
-                IdeaCard(idea, { onEdit(idea) }, { onDelete(idea) })
+                IdeaCard(idea, { onEdit(idea) }, { onDelete(idea) }, { onFavorite(idea) }, { onFocus(idea) })
                 Spacer(Modifier.height(9.dp))
             }
         }
@@ -336,7 +366,7 @@ fun ProjectsScreen(
 }
 
 @Composable
-fun SearchScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit) {
+fun SearchScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, onFavorite: (Idea) -> Unit, onFocus: (Idea) -> Unit) {
     var query by remember { mutableStateOf("") }
     val results = remember(query, ideas.toList()) {
         if (query.isBlank()) emptyList()
@@ -372,7 +402,47 @@ fun SearchScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit) 
             Text("\${results.size} MATCHES", color = Violet, fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(results, key = { it.id }) { idea -> IdeaCard(idea, { onEdit(idea) }, {}) }
+                items(results, key = { it.id }) { idea -> IdeaCard(idea, { onEdit(idea) }, {}, { onFavorite(idea) }, { onFocus(idea) }) }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun TimelineScreen(modifier: Modifier, ideas: List<Idea>, onFocus: (Idea) -> Unit, onFavorite: (Idea) -> Unit) {
+    val ordered = ideas.sortedByDescending { it.id }
+    LazyColumn(modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text("YOUR JOURNEY", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Text("Idea Timeline", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("Follow how your thinking evolves.", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(14.dp))
+            Text(ordered.size.toString() + " MOMENTS", color = Violet, fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+        }
+        if (ordered.isEmpty()) item { Text("Your timeline will appear here as you add ideas.", color = Muted, fontSize = 13.sp) }
+        items(ordered, key = { "timeline-" + it.id }) { idea ->
+            Row(verticalAlignment = Alignment.Top) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(22.dp)) {
+                    Box(Modifier.padding(top = 7.dp).size(9.dp).background(Cyan, CircleShape))
+                    Box(Modifier.width(1.dp).height(86.dp).background(Violet.copy(alpha = .35f)))
+                }
+                Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.weight(1f).clickable { onFocus(idea) }) {
+                    Column(Modifier.padding(15.dp)) {
+                        Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(idea.id)), color = Cyan, fontSize = 10.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(idea.title, color = White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        if (idea.note.isNotBlank()) { Spacer(Modifier.height(4.dp)); Text(idea.note, color = Muted, fontSize = 11.sp, maxLines = 2) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(idea.project, color = Violet, fontSize = 10.sp)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { onFavorite(idea) }) { Text(if (idea.favorite) "★ Saved" else "☆ Save", color = if (idea.favorite) Cyan else Muted) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -438,13 +508,13 @@ private fun loadIdeas(context: Context): List<Idea> {
         val array = JSONArray(raw)
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"))
+            Idea(item.getLong("id"), item.getString("title"), item.optString("note"), item.optString("project", "General"), item.optBoolean("favorite", false))
         }
     } catch (_: Exception) { emptyList() }
 }
 
 private fun saveIdeas(context: Context, ideas: List<Idea>) {
     val array = JSONArray()
-    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project)) }
+    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note).put("project", idea.project).put("favorite", idea.favorite)) }
     context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
 }
