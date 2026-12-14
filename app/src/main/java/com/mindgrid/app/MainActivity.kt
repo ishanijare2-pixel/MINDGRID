@@ -1,145 +1,146 @@
 package com.mindgrid.app
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Workspaces
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
 
-private val Night = Color(0xFF090B14)
-private val Panel = Color(0xFF141827)
-private val Panel2 = Color(0xFF1B2033)
-private val Violet = Color(0xFF8B7CFF)
-private val Cyan = Color(0xFF4DD9E8)
-private val Muted = Color(0xFF929AB2)
-private val White = Color(0xFFF4F5FC)
+private val Night = Color(0xFF080A12)
+private val Panel = Color(0xFF131727)
+private val PanelRaised = Color(0xFF1B2033)
+private val Violet = Color(0xFF927BFF)
+private val Cyan = Color(0xFF53DCEB)
+private val Muted = Color(0xFF929BB4)
+private val White = Color(0xFFF5F6FC)
+private val Pink = Color(0xFFFF8AB7)
+
+data class Idea(val id: Long, val title: String, val note: String)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MindgridApp() }
+        setContent { MindgridApp(this) }
     }
 }
 
 @Composable
-fun MindgridApp() {
+fun MindgridApp(context: Context) {
+    val ideas = remember { mutableStateListOf<Idea>().apply { addAll(loadIdeas(context)) } }
     var selected by remember { mutableStateOf("Universe") }
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            background = Night,
-            surface = Panel,
-            primary = Violet,
-            secondary = Cyan,
-            onBackground = White,
-            onSurface = White
-        )
-    ) {
+    var editing by remember { mutableStateOf<Idea?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<Idea?>(null) }
+
+    fun persist() = saveIdeas(context, ideas)
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        background = Night, surface = Panel, primary = Violet, secondary = Cyan,
+        onBackground = White, onSurface = White
+    )) {
         Scaffold(
             containerColor = Night,
-            bottomBar = {
-                NavigationBar(containerColor = Panel) {
-                    val items = listOf("Universe", "Vault", "Projects", "Search")
-                    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Workspaces, Icons.Default.Settings, Icons.Default.Search)
-                    items.forEachIndexed { index, item ->
-                        NavigationBarItem(
-                            selected = selected == item,
-                            onClick = { selected = item },
-                            icon = { Icon(icons[index], contentDescription = item) },
-                            label = { Text(item, fontSize = 10.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Cyan,
-                                selectedTextColor = Cyan,
-                                indicatorColor = Panel2,
-                                unselectedIconColor = Muted,
-                                unselectedTextColor = Muted
-                            )
-                        )
-                    }
-                }
-            },
+            bottomBar = { FloatingNavigation(selected = selected, onSelect = { selected = it }) },
             floatingActionButton = {
                 FloatingActionButton(
-                    onClick = { selected = "Create" },
-                    containerColor = Violet,
-                    contentColor = Color.White
-                ) { Icon(Icons.Default.Add, contentDescription = "Create idea") }
-            }
+                    onClick = { editing = null; showEditor = true },
+                    containerColor = Violet, contentColor = White, shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(10.dp)
+                ) { Icon(Icons.Default.Add, contentDescription = "Create idea", modifier = Modifier.size(27.dp)) }
+            },
+            floatingActionButtonPosition = FabPosition.End
         ) { padding ->
             when (selected) {
-                "Universe" -> UniverseScreen(Modifier.padding(padding))
-                "Vault" -> SimpleScreen("Knowledge Vault", "Your saved ideas and notes will live here.")
-                "Projects" -> SimpleScreen("Project Spaces", "Keep different areas of your life and work organised.")
-                "Search" -> SimpleScreen("Find a connection", "Search across your ideas, notes and projects.")
-                else -> SimpleScreen("Create an idea", "Your idea editor is coming in the next build.")
+                "Universe" -> UniverseScreen(Modifier.padding(padding), ideas,
+                    { editing = null; showEditor = true }, { editing = it; showEditor = true }, { deleteTarget = it })
+                "Vault" -> VaultScreen(Modifier.padding(padding), ideas, { editing = it; showEditor = true }, { deleteTarget = it })
+                "Projects" -> ComingSoonScreen(Modifier.padding(padding), "Project Spaces", "A calmer way to organise ideas by project.")
+                else -> ComingSoonScreen(Modifier.padding(padding), "Search", "Search across your knowledge universe is coming in the next upgrade.")
             }
+        }
+
+        if (showEditor) {
+            IdeaEditorDialog(editing, { showEditor = false }) { title, note ->
+                if (editing == null) ideas.add(0, Idea(System.currentTimeMillis(), title, note))
+                else {
+                    val index = ideas.indexOfFirst { it.id == editing!!.id }
+                    if (index >= 0) ideas[index] = editing!!.copy(title = title, note = note)
+                }
+                persist()
+                showEditor = false
+            }
+        }
+
+        deleteTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { deleteTarget = null }, containerColor = PanelRaised,
+                title = { Text("Delete this idea?", color = White, fontWeight = FontWeight.Bold) },
+                text = { Text("This idea will be removed from your universe.", color = Muted) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        ideas.removeAll { it.id == target.id }
+                        persist()
+                        deleteTarget = null
+                    }) { Text("Delete", color = Pink) }
+                },
+                dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel", color = Muted) } }
+            )
         }
     }
 }
 
 @Composable
-fun UniverseScreen(modifier: Modifier = Modifier) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 28.dp, bottom = 28.dp)
+fun FloatingNavigation(selected: String, onSelect: (String) -> Unit) {
+    val items = listOf("Universe", "Vault", "Projects", "Search")
+    val icons = listOf(Icons.Default.AccountTree, Icons.Default.Lightbulb, Icons.Default.FolderOpen, Icons.Default.Search)
+    Box(
+        Modifier.fillMaxWidth().background(Night).navigationBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 5.dp),
+        contentAlignment = Alignment.Center
     ) {
-        item {
-            Text("MINDGRID", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-            Spacer(Modifier.height(10.dp))
-            Text("Your Personal\nKnowledge Universe.", color = White, fontSize = 29.sp, lineHeight = 35.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text("A space where your ideas connect.", color = Muted, fontSize = 14.sp)
-            Spacer(Modifier.height(24.dp))
-            UniverseGraph()
-            Spacer(Modifier.height(22.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Your workspace", color = White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                Text("OVERVIEW", color = Violet, fontSize = 10.sp, letterSpacing = 1.5.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard("IDEAS", "0", Modifier.weight(1f))
-                StatCard("CONNECTIONS", "0", Modifier.weight(1f))
-                StatCard("PROJECTS", "0", Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(20.dp))
-            Text("Start building your universe", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Text("Capture one idea, then connect it to another. Your knowledge map grows from there.", color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
-            Spacer(Modifier.height(16.dp))
-            Surface(
-                color = Panel,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().clickable { }
-            ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(42.dp).background(Panel2, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = Cyan)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("Create your first idea", color = White, fontWeight = FontWeight.SemiBold)
-                        Text("Give a thought a place in your universe", color = Muted, fontSize = 11.sp)
+        Surface(color = PanelRaised, shape = RoundedCornerShape(32.dp), tonalElevation = 8.dp,
+            shadowElevation = 12.dp, modifier = Modifier.fillMaxWidth().height(66.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                items.forEachIndexed { index, item ->
+                    val active = selected == item
+                    val tint by animateColorAsState(if (active) Cyan else Muted, label = "navTint")
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable { onSelect(item) },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(icons[index], contentDescription = item, tint = tint, modifier = Modifier.size(21.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Text(item, color = tint, fontSize = 9.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
             }
@@ -148,49 +149,195 @@ fun UniverseScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun UniverseGraph() {
-    Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().height(210.dp)) {
+fun UniverseScreen(
+    modifier: Modifier, ideas: List<Idea>, onCreate: () -> Unit,
+    onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 27.dp, bottom = 30.dp)
+    ) {
+        item {
+            Text("M I N D G R I D", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Spacer(Modifier.height(12.dp))
+            Text("Think beyond\nboundaries.", color = White, fontSize = 32.sp, lineHeight = 37.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("Your ideas, connected in one universe.", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(24.dp))
+            UniverseGraph(ideas.size)
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("IDEAS", ideas.size.toString(), Modifier.weight(1f))
+                StatCard("LINKS", "0", Modifier.weight(1f))
+                StatCard("SPACES", "0", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(26.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Your ideas", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("RECENT", color = Violet, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(12.dp))
+            if (ideas.isEmpty()) {
+                Surface(color = Panel, shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { onCreate() }) {
+                    Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(54.dp).background(PanelRaised, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Cyan, modifier = Modifier.size(25.dp))
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("Start with one thought", color = White, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(5.dp))
+                        Text("Tap here to add your first idea.", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        items(ideas, key = { it.id }) { idea ->
+            IdeaCard(idea, { onEdit(idea) }, { onDelete(idea) })
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+fun UniverseGraph(ideaCount: Int) {
+    Surface(color = Panel, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth().height(205.dp)) {
         Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
-                val c = Offset(size.width * .5f, size.height * .48f)
-                val a = Offset(size.width * .23f, size.height * .28f)
-                val b = Offset(size.width * .77f, size.height * .26f)
-                val d = Offset(size.width * .28f, size.height * .76f)
-                val e = Offset(size.width * .75f, size.height * .72f)
-                listOf(a, b, d, e).forEach { drawLine(Violet.copy(alpha = .55f), c, it, strokeWidth = 2.dp.toPx()) }
-                drawCircle(Cyan.copy(alpha = .10f), 42.dp.toPx(), c)
-                drawCircle(Cyan, 7.dp.toPx(), c)
-                drawCircle(Violet, 5.dp.toPx(), a)
-                drawCircle(Cyan, 5.dp.toPx(), b)
-                drawCircle(Violet, 5.dp.toPx(), d)
-                drawCircle(Cyan, 5.dp.toPx(), e)
+                val center = Offset(size.width * .5f, size.height * .49f)
+                val points = listOf(
+                    Offset(size.width * .19f, size.height * .28f),
+                    Offset(size.width * .79f, size.height * .25f),
+                    Offset(size.width * .23f, size.height * .75f),
+                    Offset(size.width * .78f, size.height * .72f),
+                    Offset(size.width * .5f, size.height * .12f)
+                )
+                points.take(if (ideaCount == 0) 4 else minOf(ideaCount, 5)).forEachIndexed { index, point ->
+                    drawLine(if (index % 2 == 0) Violet.copy(alpha = .55f) else Cyan.copy(alpha = .5f),
+                        center, point, strokeWidth = 1.5.dp.toPx())
+                    drawCircle(if (index % 2 == 0) Violet else Cyan, (4 + (index % 2)).dp.toPx(), point)
+                }
+                drawCircle(Violet.copy(alpha = .12f), 46.dp.toPx(), center)
+                drawCircle(Cyan.copy(alpha = .13f), 31.dp.toPx(), center)
+                drawCircle(Cyan, 7.dp.toPx(), center)
             }
-            Text("YOUR UNIVERSE", Modifier.align(Alignment.TopStart).padding(16.dp), color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-            Text("No ideas yet", Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), color = Muted, fontSize = 12.sp)
+            Text("KNOWLEDGE MAP", Modifier.align(Alignment.TopStart).padding(17.dp),
+                color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+            val status = if (ideaCount == 0) "Your universe is waiting" else ideaCount.toString() + " ideas in your universe"
+            Text(status, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), color = Muted, fontSize = 11.sp)
         }
     }
 }
 
 @Composable
 fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = modifier) {
-        Column(Modifier.padding(13.dp)) {
+    Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = modifier) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 15.dp)) {
             Text(value, color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(label, color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(label, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
-fun SimpleScreen(title: String, subtitle: String) {
-    Column(
-        Modifier.fillMaxSize().background(Night).padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("MINDGRID", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-        Spacer(Modifier.height(16.dp))
-        Text(title, color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(subtitle, color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
+fun IdeaCard(idea: Idea, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).background(PanelRaised, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Lightbulb, contentDescription = null, tint = Cyan)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(idea.title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                if (idea.note.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(idea.note, color = Muted, fontSize = 11.sp, maxLines = 2)
+                }
+            }
+            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit idea", tint = Violet, modifier = Modifier.size(18.dp)) }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, contentDescription = "Delete idea", tint = Muted, modifier = Modifier.size(19.dp)) }
+        }
     }
+}
+
+@Composable
+fun VaultScreen(modifier: Modifier, ideas: List<Idea>, onEdit: (Idea) -> Unit, onDelete: (Idea) -> Unit) {
+    Column(modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp)) {
+        Spacer(Modifier.height(28.dp))
+        Text("YOUR LIBRARY", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Text("Knowledge Vault", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text("Every thought, safely in one place.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(20.dp))
+        if (ideas.isEmpty()) Text("Your saved ideas will appear here.", color = Muted, fontSize = 13.sp)
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+            items(ideas, key = { it.id }) { IdeaCard(it, { onEdit(it) }, { onDelete(it) }) }
+        }
+    }
+}
+
+@Composable
+fun ComingSoonScreen(modifier: Modifier, title: String, subtitle: String) {
+    Column(modifier.fillMaxSize().background(Night).padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(58.dp).background(PanelRaised, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.AccountTree, contentDescription = null, tint = Cyan, modifier = Modifier.size(26.dp))
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("MINDGRID", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(title, color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(subtitle, color = Muted, fontSize = 14.sp, lineHeight = 22.sp)
+    }
+}
+
+@Composable
+fun IdeaEditorDialog(existing: Idea?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
+    var note by remember(existing) { mutableStateOf(existing?.note.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = PanelRaised, shape = RoundedCornerShape(28.dp),
+        title = { Text(if (existing == null) "New idea" else "Edit idea", color = White, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Idea title") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                        focusedLabelColor = Violet, unfocusedLabelColor = Muted, focusedTextColor = White,
+                        unfocusedTextColor = White, cursorColor = Cyan))
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("A little more detail (optional)") },
+                    minLines = 3, shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet, unfocusedBorderColor = Muted.copy(alpha = .35f),
+                        focusedLabelColor = Violet, unfocusedLabelColor = Muted, focusedTextColor = White,
+                        unfocusedTextColor = White, cursorColor = Cyan))
+            }
+        },
+        confirmButton = {
+            Button(onClick = { if (title.trim().isNotEmpty()) onSave(title.trim(), note.trim()) },
+                enabled = title.trim().isNotEmpty(), shape = RoundedCornerShape(18.dp)) { Text("Save idea") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } }
+    )
+}
+
+private fun loadIdeas(context: Context): List<Idea> {
+    return try {
+        val raw = context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).getString("ideas", "[]") ?: "[]"
+        val array = JSONArray(raw)
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            Idea(item.getLong("id"), item.getString("title"), item.optString("note"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveIdeas(context: Context, ideas: List<Idea>) {
+    val array = JSONArray()
+    ideas.forEach { idea -> array.put(JSONObject().put("id", idea.id).put("title", idea.title).put("note", idea.note)) }
+    context.getSharedPreferences("mindgrid_store", Context.MODE_PRIVATE).edit().putString("ideas", array.toString()).apply()
 }
