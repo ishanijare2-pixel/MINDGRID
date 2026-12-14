@@ -1,0 +1,62 @@
+name: Generate MINDGRID Signing Key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate and encrypt permanent Android signing key
+        shell: bash
+        env:
+          MINDGRID_EXPORT_PASSWORD: ${{ secrets.MINDGRID_EXPORT_PASSWORD }}
+          EXISTING_KEY: ${{ secrets.MINDGRID_KEYSTORE_ENCRYPTED_BASE64 }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -n "$EXISTING_KEY" ]; then
+            echo "A signing key is already configured. Refusing to generate a replacement."
+            exit 1
+          fi
+
+          if [ -z "$MINDGRID_EXPORT_PASSWORD" ] || [ "${#MINDGRID_EXPORT_PASSWORD}" -lt 16 ]; then
+            echo "Create the MINDGRID_EXPORT_PASSWORD repository secret first. Use a unique password with at least 16 characters."
+            exit 1
+          fi
+
+          KEYSTORE="$RUNNER_TEMP/mindgrid-release.jks"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storetype JKS \
+            -alias mindgrid \
+            -keyalg RSA \
+            -keysize 3072 \
+            -validity 10000 \
+            -storepass "$MINDGRID_EXPORT_PASSWORD" \
+            -keypass "$MINDGRID_EXPORT_PASSWORD" \
+            -dname "CN=MINDGRID, OU=Android, O=MINDGRID, L=Unknown, ST=Unknown, C=IN"
+
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+            -pass env:MINDGRID_EXPORT_PASSWORD \
+            -in "$KEYSTORE" \
+            -out "$RUNNER_TEMP/mindgrid-release.jks.enc"
+
+          base64 -w 0 "$RUNNER_TEMP/mindgrid-release.jks.enc" > "$RUNNER_TEMP/mindgrid-release.jks.enc.b64"
+          rm -f "$KEYSTORE"
+
+          echo "Encrypted signing key created. Only encrypted files will be uploaded."
+
+      - name: Upload encrypted signing-key package
+        uses: actions/upload-artifact@v4
+        with:
+          name: MINDGRID-encrypted-signing-key
+          path: |
+            ${{ runner.temp }}/mindgrid-release.jks.enc
+            ${{ runner.temp }}/mindgrid-release.jks.enc.b64
+          retention-days: 7
+          if-no-files-found: error
